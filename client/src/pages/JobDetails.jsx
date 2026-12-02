@@ -1,0 +1,60 @@
+﻿import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowLeft, ArrowUpRight } from 'lucide-react';
+import { api } from '../services/api.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { Avatar, Badge, Button, EmptyState, Skeleton } from '../components/ui/index.js';
+
+function dateLabel(date) {
+  return new Date(date).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+}
+function daysLeft(deadline) {
+  return Math.max(0, Math.ceil((new Date(deadline).getTime() - Date.now()) / 86400000));
+}
+export default function JobDetails() {
+  const { id } = useParams();
+  const { user } = useAuth();
+  const [job, setJob] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api.get('/jobs/' + id).then(({ data }) => { if (active) setJob(data.job); })
+      .catch((err) => { if (active) setError(err.response?.data?.message || 'We could not load this job. Try again.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [id]);
+  if (loading) return <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_320px]"><div className="space-y-4"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-5 w-1/2" /><Skeleton className="mt-8 h-48 w-full" /></div><Skeleton className="h-64 w-full" /></div>;
+  if (error || !job) return <EmptyState title="Job not available" description={error || 'This job may have closed or expired.'} action={<Link to="/jobs" className="inline-flex items-center gap-2 text-sm font-medium text-accent"><ArrowLeft size={16} />Browse jobs</Link>} />;
+
+  const company = job.companyId?.name || 'Company';
+  const days = daysLeft(job.deadline);
+  return <div>
+    <Link to="/jobs" className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-accent hover:text-accent-hover"><ArrowLeft size={16} />All jobs</Link>
+    <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <main className="min-w-0">
+        <header className="border-b border-border pb-6">
+          <div className="flex items-start gap-4"><Avatar name={company} className="h-12 w-12 text-base" /><div className="min-w-0"><p className="text-sm text-ink-secondary">{company}</p><h1 className="mt-1 font-serif text-4xl leading-tight text-ink">{job.title}</h1><p className="mt-2 text-sm text-ink-secondary">{job.location} · {job.workMode}</p></div></div>
+          <div className="mt-4 flex flex-wrap items-center gap-2"><Badge>{job.type}</Badge>{job.skills?.slice(0, 3).map((skill) => <span key={skill} className="rounded-control bg-status-gray-bg px-2 py-1 text-xs text-status-gray-text">{skill}</span>)}</div>
+        </header>
+        <section className="border-b border-border py-6"><h2 className="font-serif text-2xl text-ink">About the role</h2><p className="mt-3 whitespace-pre-line text-sm leading-7 text-ink-secondary">{job.description}</p></section>
+        {job.eligibility && <section className="border-b border-border py-6"><h2 className="font-serif text-2xl text-ink">Eligibility</h2><p className="mt-3 whitespace-pre-line text-sm leading-7 text-ink-secondary">{job.eligibility}</p></section>}
+        {job.skills?.length > 0 && <section className="py-6"><h2 className="font-serif text-2xl text-ink">Skills</h2><div className="mt-3 flex flex-wrap gap-2">{job.skills.map((skill) => <span key={skill} className="rounded-control bg-status-gray-bg px-3 py-1.5 text-sm text-status-gray-text">{skill}</span>)}</div></section>}
+      </main>
+      <aside className="lg:sticky lg:top-24">
+        <section className="rounded-card border border-border bg-white p-5">
+          <h2 className="font-medium text-ink">Role details</h2>
+          <dl className="mt-4 space-y-4 text-sm">
+            <div><dt className="text-ink-muted">Salary</dt><dd className="mt-1 font-medium text-ink">{job.salary || 'Not specified'}</dd></div>
+            <div><dt className="text-ink-muted">Closes</dt><dd className={'mt-1 font-medium ' + (days < 3 ? 'text-status-red-text' : 'text-ink')}>{dateLabel(job.deadline)} ({days} {days === 1 ? 'day' : 'days'} left)</dd></div>
+            <div><dt className="text-ink-muted">Work mode</dt><dd className="mt-1 font-medium capitalize text-ink">{job.workMode}</dd></div>
+            <div><dt className="text-ink-muted">Experience</dt><dd className="mt-1 font-medium text-ink">{job.experience || 'Not specified'}</dd></div>
+          </dl>
+          {!user && <Link to="/login" className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-control border border-accent bg-accent px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover">Login to apply<ArrowUpRight size={15} /></Link>}
+          {user?.role === 'candidate' && <Button className="mt-6 w-full" disabled>Apply</Button>}
+        </section>
+      </aside>
+    </div>
+  </div>;
+}

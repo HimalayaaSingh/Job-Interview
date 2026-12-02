@@ -1,0 +1,16 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../services/api.js';
+import { useToast } from '../components/ui/Toast.jsx';
+import { Button, EmptyState, PageHeader, Skeleton } from '../components/ui/index.js';
+
+function ago(date) { const seconds = Math.max(0, Math.floor((Date.now() - new Date(date).getTime()) / 1000)); if (seconds < 60) return 'Just now'; if (seconds < 3600) return Math.floor(seconds / 60) + 'm ago'; if (seconds < 86400) return Math.floor(seconds / 3600) + 'h ago'; if (seconds < 604800) return Math.floor(seconds / 86400) + 'd ago'; return new Date(date).toLocaleDateString(); }
+export default function Notifications() {
+  const toast = useToast(); const [items, setItems] = useState([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
+  const load = useCallback(async () => { setLoading(true); setError(''); try { const { data } = await api.get('/notifications'); setItems(data.notifications || []); } catch (err) { setError(err.response?.data?.message || 'We could not load notifications.'); } finally { setLoading(false); } }, []);
+  useEffect(() => { load(); }, [load]);
+  const markRead = async (item) => { if (item.readAt) return; try { const { data } = await api.patch('/notifications/' + item._id + '/read'); setItems((all) => all.map((entry) => entry._id === item._id ? data.notification : entry)); } catch (err) { toast(err.response?.data?.message || 'Could not mark this notification as read.', 'error'); } };
+  const markAll = async () => { try { await api.patch('/notifications/read-all'); setItems((all) => all.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() }))); toast('All notifications marked as read.'); } catch (err) { toast(err.response?.data?.message || 'Could not update notifications.', 'error'); } };
+  return <div><PageHeader title="Notifications" description="Updates about your account and applications." action={<Button variant="secondary" onClick={markAll} disabled={!items.some((item) => !item.readAt)}>Mark all as read</Button>} />
+    {loading ? <div className="space-y-3">{[0, 1, 2].map((item) => <Skeleton key={item} className="h-20 w-full" />)}</div> : error ? <EmptyState title="Notifications unavailable" description={error} action={<Button variant="secondary" onClick={load}>Retry</Button>} /> : !items.length ? <EmptyState title="You are all caught up" description="New updates will appear here." /> : <div className="divide-y divide-border rounded-card border border-border bg-white">{items.map((item) => <Link key={item._id} to={item.link || '/notifications'} onClick={() => markRead(item)} className="flex gap-3 p-4 hover:bg-page"><span className={'mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ' + (item.readAt ? 'bg-transparent' : 'bg-accent')} aria-label={item.readAt ? 'Read' : 'Unread'} /><span className="min-w-0 flex-1"><span className={'block text-sm ' + (item.readAt ? 'text-ink-secondary' : 'font-medium text-ink')}>{item.message}</span><time className="mt-1 block text-xs text-ink-muted" dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString()}>{ago(item.createdAt)}</time></span></Link>)}</div>}</div>;
+}
