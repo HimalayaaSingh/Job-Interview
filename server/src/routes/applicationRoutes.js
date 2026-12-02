@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { listMyApplications, updateApplicationStatus } from '../controllers/applicationController.js';
+import { applyToJob, listMyApplications, updateApplicationStatus } from '../controllers/applicationController.js';
 import { protect, requireRole } from '../middleware/authMiddleware.js';
 
 const router = Router();

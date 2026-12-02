@@ -18,6 +18,20 @@ export const protect = asyncHandler(async (req, res, next) => {
   next();
 });
 
+/** Like protect but never errors — sets req.user when valid, null otherwise. */
+export const optionalAuth = async (req, res, next) => {
+  try {
+    const header = req.headers.authorization || '';
+    const [scheme, token] = header.split(' ');
+    if (scheme === 'Bearer' && token) {
+      const payload = jwt.verify(token, process.env.JWT_SECRET);
+      const user = await User.findById(payload.sub);
+      if (user && user.isActive) req.user = user;
+    }
+  } catch { /* invalid/expired token is fine — just no user */ }
+  next();
+};
+
 export function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user || !roles.includes(req.user.role)) {

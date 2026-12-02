@@ -7,13 +7,15 @@ import JobDetails from './pages/JobDetails.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import NotFound from './pages/NotFound.jsx';
-import DashboardPlaceholder from './pages/DashboardPlaceholder.jsx';
+import CandidateDashboard from './pages/CandidateDashboard.jsx';
+import CandidateProfile from './pages/CandidateProfile.jsx';
+import CandidateApplications from './pages/CandidateApplications.jsx';
 import EmployerDashboard from './pages/EmployerDashboard.jsx';
 import CompanyForm from './pages/CompanyForm.jsx';
 import EmployerJobForm from './pages/EmployerJobForm.jsx';
 import EmployerApplicants from './pages/EmployerApplicants.jsx';
+import DashboardPlaceholder from './pages/DashboardPlaceholder.jsx';
 import Notifications from './pages/Notifications.jsx';
-import CandidateApplications from './pages/CandidateApplications.jsx';
 
 export default function App() {
   return <Routes><Route element={<AppShell />}>
@@ -23,7 +25,11 @@ export default function App() {
     <Route path="login" element={<Login />} />
     <Route path="register" element={<Register />} />
     <Route element={<ProtectedRoute />}><Route path="notifications" element={<Notifications />} /></Route>
-    <Route element={<ProtectedRoute roles={['candidate']} />}><Route path="candidate" element={<DashboardPlaceholder />} /><Route path="candidate/applications" element={<CandidateApplications />} /></Route>
+    <Route element={<ProtectedRoute roles={['candidate']} />}>
+      <Route path="candidate" element={<CandidateDashboard />} />
+      <Route path="candidate/profile" element={<CandidateProfile />} />
+      <Route path="candidate/applications" element={<CandidateApplications />} />
+    </Route>
     <Route element={<ProtectedRoute roles={['employer']} />}>
       <Route path="employer" element={<EmployerDashboard />} />
       <Route path="employer/company" element={<CompanyForm />} />

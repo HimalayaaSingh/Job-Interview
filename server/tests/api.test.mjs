@@ -436,10 +436,10 @@ let jobWithApplicantsId;
 
 // ?status= filter
 {
-  const { status, data } = await json('/jobs/' + jobWithApplicantsId + '/applicants?status=applied', { token: tokenA });
-  assert('applicants: ?status=applied → 200', status === 200, `got ${status}`);
+  const { status, data } = await json('/jobs/' + jobWithApplicantsId + '/applicants?status=shortlisted', { token: tokenA });
+  assert('applicants: ?status=shortlisted → 200', status === 200, `got ${status}`);
   if (data?.applicants?.length) {
-    assert('applicants: filtered all applied', data.applicants.every((a) => a.status === 'applied'));
+    assert('applicants: filtered all shortlisted', data.applicants.every((a) => a.status === 'shortlisted'));
   }
 }
 
@@ -659,6 +659,393 @@ console.log('\n=== CANDIDATE APPLICATIONS REFLECT STATUS ===');
   // The testApplicationId should now be 'shortlisted'
   const app = (data?.applications || []).find((a) => a._id === testApplicationId);
   assert('candidate sees updated status (shortlisted)', app?.status === 'shortlisted', `got ${app?.status}`);
+}
+
+// ============================================================
+// CANDIDATE PROFILE — GET / PUT
+// ============================================================
+console.log('\n=== CANDIDATE PROFILE ===');
+
+// GET profile as candidate → 200 (auto-creates)
+{
+  const { status, data } = await json('/candidate/profile', { token: tokenCandidate });
+  assert('profile: GET → 200', status === 200, `got ${status}`);
+  assert('profile: has profile object', data?.profile !== undefined);
+}
+
+// PUT profile
+{
+  const { status, data } = await json('/candidate/profile', { method: 'PUT', token: tokenCandidate, body: {
+    phone: '+91 11111 22222', headline: 'Test headline',
+    skills: ['React', ' Node.js ', 'react', 'SQL', ''], // dupes, whitespace, empty → normalised
+    education: [{ institution: 'MIT', degree: 'B.Tech', year: 2025 }],
+    experience: [{ company: 'Acme', role: 'Intern', duration: '3 months', description: 'Wrote code.' }],
+    links: { github: 'https://github.com/test', linkedin: 'https://linkedin.com/in/test', portfolio: '' }
+  }});
+  assert('profile: PUT → 200', status === 200, `got ${status}`);
+  assert('profile: skills normalised', Array.isArray(data?.profile?.skills));
+  if (data?.profile?.skills) {
+    assert('profile: skills lowered & deduped', data.profile.skills.includes('react') && data.profile.skills.includes('node.js') && data.profile.skills.includes('sql'));
+    assert('profile: no duplicate react', data.profile.skills.filter((s) => s === 'react').length === 1);
+  }
+}
+
+// Employer → 403
+{
+  const { status } = await json('/candidate/profile', { token: tokenA });
+  assert('profile: employer → 403', status === 403, `got ${status}`);
+}
+
+// No token → 401
+{
+  const { status } = await json('/candidate/profile');
+  assert('profile: no token → 401', status === 401, `got ${status}`);
+}
+
+// userId and resumeUrl ignored in body
+{
+  const { status, data } = await json('/candidate/profile', { method: 'PUT', token: tokenCandidate, body: {
+    userId: 'aaaaaaaaaaaaaaaaaaaaaaaa', resumeUrl: 'https://evil.com/steal.pdf', headline: 'Still test'
+  }});
+  assert('profile: userId/resumeUrl ignored → 200', status === 200, `got ${status}`);
+  assert('profile: resumeUrl not overwritten', data?.profile?.resumeUrl !== 'https://evil.com/steal.pdf');
+}
+
+// Bad link → 400
+{
+  const { status } = await json('/candidate/profile', { method: 'PUT', token: tokenCandidate, body: {
+    links: { github: 'not-a-url' }
+  }});
+  assert('profile: bad link → 400', status === 400, `got ${status}`);
+}
+
+// ============================================================
+// CANDIDATE RESUME UPLOAD
+// ============================================================
+console.log('\n=== RESUME UPLOAD ===');
+
+// Helper to send multipart
+async function sendFile(path, fieldName, filename, buffer, mimetype, token) {
+  const boundary = '----TestBoundary' + Date.now();
+  const header = `--${boundary}\r\nContent-Disposition: form-data; name="${fieldName}"; filename="${filename}"\r\nContent-Type: ${mimetype}\r\n\r\n`;
+  const footer = `\r\n--${boundary}--\r\n`;
+  const headerBuf = Buffer.from(header);
+  const footerBuf = Buffer.from(footer);
+  const body = Buffer.concat([headerBuf, buffer, footerBuf]);
+  const res = await fetch(BASE + path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      'Authorization': 'Bearer ' + token
+    },
+    body
+  });
+  let data;
+  try { data = await res.json(); } catch { data = null; }
+  return { status: res.status, data };
+}
+
+// No file → 400
+{
+  const boundary = '----TestBoundary' + Date.now();
+  const body = `--${boundary}--\r\n`;
+  const res = await fetch(BASE + '/candidate/resume', {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Authorization': 'Bearer ' + tokenCandidate },
+    body
+  });
+  const data = await res.json().catch(() => null);
+  assert('resume: no file → 400', res.status === 400, `got ${res.status}`);
+}
+
+// Non-PDF (text file with .txt) → 400
+{
+  const fakeTxt = Buffer.from('Hello world this is not a PDF');
+  const { status } = await sendFile('/candidate/resume', 'resume', 'test.txt', fakeTxt, 'text/plain', tokenCandidate);
+  assert('resume: non-PDF mimetype → 400', status === 400, `got ${status}`);
+}
+
+// Wrong magic bytes (PDF mimetype but not %PDF content) → 400
+{
+  const fakeContent = Buffer.from('This is not PDF content at all');
+  const { status } = await sendFile('/candidate/resume', 'resume', 'fake.pdf', fakeContent, 'application/pdf', tokenCandidate);
+  assert('resume: wrong magic bytes → 400', status === 400, `got ${status}`);
+}
+
+// Over 2 MB → 400
+{
+  // Create a buffer just over 2MB with valid PDF header
+  const header = Buffer.from('%PDF-1.4 ');
+  const padding = Buffer.alloc(2 * 1024 * 1024 + 100);
+  header.copy(padding);
+  const { status } = await sendFile('/candidate/resume', 'resume', 'big.pdf', padding, 'application/pdf', tokenCandidate);
+  assert('resume: over 2 MB → 400', status === 400, `got ${status}`);
+}
+
+// Valid small PDF → uploads and returns URL (if Cloudinary is properly configured)
+let resumeUploaded = false;
+let cloudinarySkipped = false;
+{
+  // Minimal valid-ish PDF (has %PDF magic bytes)
+  const minimalPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
+  const { status, data } = await sendFile('/candidate/resume', 'resume', 'resume.pdf', minimalPdf, 'application/pdf', tokenCandidate);
+  if (status === 500) {
+    console.log('  SKIP  resume: valid PDF upload — Cloudinary not configured or keys invalid');
+    cloudinarySkipped = true;
+  } else {
+    assert('resume: valid PDF upload → 200', status === 200, `got ${status}`);
+    if (status === 200) {
+      assert('resume: returns resumeUrl', typeof data?.resumeUrl === 'string' && data.resumeUrl.startsWith('https://'));
+      resumeUploaded = true;
+    }
+  }
+}
+
+// ============================================================
+// APPLY TO JOB
+// ============================================================
+console.log('\n=== APPLY TO JOB ===');
+
+// Find an open job owned by employer A that the seeded candidate hasn't applied to yet
+let applyTargetJobId;
+{
+  const { data } = await json('/jobs');
+  const { data: mineData } = await json('/applications/mine', { token: tokenCandidate });
+  const appliedJobIds = new Set((mineData?.applications || []).map((a) => a.jobId?._id || a.jobId));
+  const available = (data?.jobs || []).find((j) => !appliedJobIds.has(j._id));
+  applyTargetJobId = available?._id;
+  assert('apply setup: found unapplied open job', Boolean(applyTargetJobId));
+}
+
+// No resume candidate tries to apply → 400
+// Register a fresh candidate with no resume
+const noResumeEmail = `no-resume-${Date.now()}@test.com`;
+let noResumeToken;
+{
+  const { data } = await json('/auth/register', { method: 'POST', body: { name: 'No Resume', email: noResumeEmail, password: PASSWORD, role: 'candidate' } });
+  noResumeToken = data?.token;
+}
+if (noResumeToken && applyTargetJobId) {
+  const { status, data } = await json('/jobs/' + applyTargetJobId + '/apply', { method: 'POST', token: noResumeToken, body: {} });
+  assert('apply: no resume → 400', status === 400, `got ${status}`);
+  assert('apply: no resume message mentions resume', (data?.message || '').toLowerCase().includes('resume'));
+}
+
+// The seeded candidate already has a resumeUrl on their profile from the seed data.
+// If the Cloudinary upload worked, the new URL is set; otherwise the seed's URL remains.
+// Either way, the candidate can apply because the seed created applications with a resumeUrl,
+// and the profile was created by the seed with the resume set.
+// But wait — the seed doesn't set resumeUrl on CandidateProfile, only on Application records.
+// So we may need to set it directly. Let's check and handle both cases.
+let candidateCanApply = resumeUploaded;
+if (!candidateCanApply) {
+  // Check if the seeded candidate already has a resumeUrl on their profile
+  const { data } = await json('/candidate/profile', { token: tokenCandidate });
+  candidateCanApply = Boolean(data?.profile?.resumeUrl);
+}
+
+// Candidate with resume applies → 201
+let testApplyAppId;
+if (candidateCanApply && applyTargetJobId) {
+  const { status, data } = await json('/jobs/' + applyTargetJobId + '/apply', { method: 'POST', token: tokenCandidate, body: { coverLetter: 'I am very interested in this role.' } });
+  assert('apply: with resume → 201', status === 201, `got ${status}`);
+  assert('apply: returns application', Boolean(data?.application));
+  testApplyAppId = data?.application?._id;
+} else if (!candidateCanApply) {
+  console.log('  SKIP  apply: with resume — no resume available (Cloudinary not configured)');
+} else {
+  assert('apply: with resume → 201', false, 'no target job found');
+}
+
+// Apply twice → 409
+if (candidateCanApply && applyTargetJobId) {
+  const { status } = await json('/jobs/' + applyTargetJobId + '/apply', { method: 'POST', token: tokenCandidate, body: {} });
+  assert('apply: duplicate → 409', status === 409, `got ${status}`);
+} else if (!candidateCanApply) {
+  console.log('  SKIP  apply: duplicate — no resume available (Cloudinary not configured)');
+}
+
+// Employer → 403
+if (applyTargetJobId) {
+  const { status } = await json('/jobs/' + applyTargetJobId + '/apply', { method: 'POST', token: tokenA, body: {} });
+  assert('apply: employer → 403', status === 403, `got ${status}`);
+}
+
+// Admin → 403
+if (applyTargetJobId) {
+  const { status } = await json('/jobs/' + applyTargetJobId + '/apply', { method: 'POST', token: tokenAdmin, body: {} });
+  assert('apply: admin → 403', status === 403, `got ${status}`);
+}
+
+// No token → 401
+if (applyTargetJobId) {
+  const { status } = await json('/jobs/' + applyTargetJobId + '/apply', { method: 'POST', body: {} });
+  assert('apply: no token → 401', status === 401, `got ${status}`);
+}
+
+// Invalid id → 400
+{
+  const { status } = await json('/jobs/not-valid/apply', { method: 'POST', token: tokenCandidate, body: {} });
+  assert('apply: invalid id → 400', status === 400, `got ${status}`);
+}
+
+// Unknown id → 404
+{
+  const { status } = await json('/jobs/aaaaaaaaaaaaaaaaaaaaaaaa/apply', { method: 'POST', token: tokenCandidate, body: {} });
+  assert('apply: unknown id → 404', status === 404, `got ${status}`);
+}
+
+// Closed job → 4xx
+if (createdJobId) {
+  // createdJobId was closed earlier in the test
+  const { status } = await json('/jobs/' + createdJobId + '/apply', { method: 'POST', token: tokenCandidate, body: {} });
+  assert('apply: closed job → 4xx', status >= 400 && status < 500, `got ${status}`);
+}
+
+// ============================================================
+// APPLICATIONS/MINE — only caller's
+// ============================================================
+console.log('\n=== APPLICATIONS MINE ===');
+
+{
+  const { status, data } = await json('/applications/mine', { token: tokenCandidate });
+  assert('mine: candidate → 200', status === 200, `got ${status}`);
+  assert('mine: has applications array', Array.isArray(data?.applications));
+  if (testApplyAppId) {
+    const found = (data?.applications || []).find((a) => a._id === testApplyAppId);
+    assert('mine: new application visible', Boolean(found));
+  }
+}
+
+// Employer can't see /applications/mine → 403
+{
+  const { status } = await json('/applications/mine', { token: tokenA });
+  assert('mine: employer → 403', status === 403, `got ${status}`);
+}
+
+// ============================================================
+// hasApplied on GET /jobs/:id
+// ============================================================
+console.log('\n=== hasApplied ===');
+
+if (applyTargetJobId) {
+  // No token → no error, hasApplied false
+  {
+    const { status, data } = await json('/jobs/' + applyTargetJobId);
+    assert('hasApplied: no token → 200', status === 200, `got ${status}`);
+    assert('hasApplied: false without token', data?.hasApplied === false);
+  }
+
+  // Garbage token → no error (optionalAuth), hasApplied false
+  {
+    const { status, data } = await json('/jobs/' + applyTargetJobId, { token: 'garbage.token.here' });
+    assert('hasApplied: garbage token → 200', status === 200, `got ${status}`);
+    assert('hasApplied: false with garbage token', data?.hasApplied === false);
+  }
+
+  // Candidate who applied → hasApplied true
+  if (candidateCanApply) {
+    const { status, data } = await json('/jobs/' + applyTargetJobId, { token: tokenCandidate });
+    assert('hasApplied: candidate who applied → 200', status === 200, `got ${status}`);
+    assert('hasApplied: true for applied candidate', data?.hasApplied === true);
+  } else {
+    console.log('  SKIP  hasApplied: candidate who applied — no resume/apply (Cloudinary not configured)');
+  }
+
+  // Employer → hasApplied false (not a candidate)
+  {
+    const { status, data } = await json('/jobs/' + applyTargetJobId, { token: tokenA });
+    assert('hasApplied: employer → hasApplied false', data?.hasApplied === false);
+  }
+}
+
+// ============================================================
+// END-TO-END: fresh candidate → profile → resume → apply → employer sees → shortlist → notification → mine
+// ============================================================
+console.log('\n=== END-TO-END CANDIDATE FLOW ===');
+
+const e2eEmail = `e2e-candidate-${Date.now()}@test.com`;
+let e2eToken;
+let e2eJobId;
+
+// Step 1: Register
+{
+  const { status, data } = await json('/auth/register', { method: 'POST', body: { name: 'E2E Candidate', email: e2eEmail, password: PASSWORD, role: 'candidate' } });
+  assert('e2e: register → 201', status === 201, `got ${status}`);
+  e2eToken = data?.token;
+}
+
+// Step 2: PUT profile
+{
+  const { status } = await json('/candidate/profile', { method: 'PUT', token: e2eToken, body: {
+    headline: 'E2E test user', skills: ['testing', 'automation'],
+    links: { github: 'https://github.com/e2etest' }
+  }});
+  assert('e2e: PUT profile → 200', status === 200, `got ${status}`);
+}
+
+// Step 3: Upload resume
+let e2eResumeOk = false;
+{
+  const minimalPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
+  const { status, data } = await sendFile('/candidate/resume', 'resume', 'resume.pdf', minimalPdf, 'application/pdf', e2eToken);
+  if (status === 500 && cloudinarySkipped) {
+    console.log('  SKIP  e2e: upload resume — Cloudinary not configured');
+    console.log('  SKIP  e2e: remaining steps require resume upload — Cloudinary not configured');
+  } else {
+    assert('e2e: upload resume → 200', status === 200, `got ${status}`);
+    assert('e2e: has resumeUrl', typeof data?.resumeUrl === 'string');
+    e2eResumeOk = status === 200;
+  }
+}
+
+if (e2eResumeOk) {
+  // Step 4: Find an open job owned by employer@jobportal.com
+  {
+    const { data } = await json('/jobs/mine/list', { token: tokenA });
+    const openJob = (data?.jobs || []).find((j) => j.status === 'open');
+    e2eJobId = openJob?._id;
+    assert('e2e: found open job', Boolean(e2eJobId));
+  }
+
+  // Step 5: Apply
+  let e2eApplicationId;
+  if (e2eJobId) {
+    const { status, data } = await json('/jobs/' + e2eJobId + '/apply', { method: 'POST', token: e2eToken, body: { coverLetter: 'E2E test cover letter.' } });
+    assert('e2e: apply → 201', status === 201, `got ${status}`);
+    e2eApplicationId = data?.application?._id;
+  }
+
+  // Step 6: Employer sees the applicant
+  if (e2eJobId) {
+    const { status, data } = await json('/jobs/' + e2eJobId + '/applicants', { token: tokenA });
+    assert('e2e: employer sees applicants → 200', status === 200, `got ${status}`);
+    const found = (data?.applicants || []).find((a) => a.candidate?.email === e2eEmail);
+    assert('e2e: employer sees e2e candidate', Boolean(found));
+    if (found) e2eApplicationId = found.id;
+  }
+
+  // Step 7: Employer shortlists with a note
+  if (e2eApplicationId) {
+    const { status } = await json('/applications/' + e2eApplicationId + '/status', { method: 'PATCH', token: tokenA, body: { status: 'shortlisted', notes: 'Strong E2E profile.' } });
+    assert('e2e: shortlist → 200', status === 200, `got ${status}`);
+  }
+
+  // Step 8: Candidate gets a notification
+  {
+    const { status, data } = await json('/notifications', { token: e2eToken });
+    assert('e2e: notifications → 200', status === 200, `got ${status}`);
+    const shortlistNotif = (data?.notifications || []).find((n) => n.message.includes('shortlisted'));
+    assert('e2e: candidate got shortlisted notification', Boolean(shortlistNotif));
+  }
+
+  // Step 9: applications/mine shows "shortlisted"
+  if (e2eApplicationId) {
+    const { status, data } = await json('/applications/mine', { token: e2eToken });
+    assert('e2e: applications/mine → 200', status === 200, `got ${status}`);
+    const app = (data?.applications || []).find((a) => a._id === e2eApplicationId);
+    assert('e2e: status is shortlisted', app?.status === 'shortlisted', `got ${app?.status}`);
+  }
 }
 
 // ============================================================

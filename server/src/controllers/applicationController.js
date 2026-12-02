@@ -1,9 +1,35 @@
 import mongoose from 'mongoose';
-import { Application, Company, Job, Notification } from '../models/index.js';
+import { Application, CandidateProfile, Company, Job, Notification } from '../models/index.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { httpError } from '../utils/httpError.js';
 
 const statuses = ['applied', 'shortlisted', 'interview', 'rejected'];
+
+export const applyToJob = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw httpError(400, 'The supplied ID is invalid.');
+  const job = await Job.findById(req.params.id);
+  if (!job) throw httpError(404, 'Job not found.');
+  if (job.status !== 'open') throw httpError(400, 'This job is no longer accepting applications.');
+  if (job.deadline <= new Date()) throw httpError(400, 'The application deadline has passed.');
+
+  const profile = await CandidateProfile.findOne({ userId: req.user.id });
+  if (!profile || !profile.resumeUrl) throw httpError(400, 'Upload a resume before applying.');
+
+  const { coverLetter } = req.body || {};
+  if (coverLetter !== undefined && (typeof coverLetter !== 'string' || coverLetter.length > 3000)) {
+    throw httpError(400, 'Cover letter must be 3000 characters or fewer.');
+  }
+
+  const application = await Application.create({
+    jobId: job._id,
+    candidateId: req.user.id,
+    resumeUrl: profile.resumeUrl,
+    coverLetter: typeof coverLetter === 'string' ? coverLetter.trim() : ''
+  });
+
+  res.status(201).json({ application });
+});
+
 export const updateApplicationStatus = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw httpError(400, 'The supplied ID is invalid.');
   const application = await Application.findById(req.params.id);

@@ -132,7 +132,11 @@ export const getPublicJob = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw httpError(400, 'The supplied ID is invalid.');
   const job = await Job.findOne({ _id: req.params.id, status: 'open', deadline: { $gt: new Date() } }).populate('companyId', 'name location logo').lean();
   if (!job) throw httpError(404, 'Job not found.');
-  res.json({ job });
+  let hasApplied = false;
+  if (req.user && req.user.role === 'candidate') {
+    hasApplied = await Application.exists({ jobId: job._id, candidateId: req.user.id }).then(Boolean);
+  }
+  res.json({ job, hasApplied });
 });
 export const getOwnedJob = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw httpError(400, 'The supplied ID is invalid.');

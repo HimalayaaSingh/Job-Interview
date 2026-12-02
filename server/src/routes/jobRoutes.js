@@ -1,14 +1,16 @@
 ﻿import { Router } from 'express';
 import { createJob, deleteJob, getOwnedJob, getPublicJob, listApplicants, listMine, listPublic, updateJob, updateJobStatus } from '../controllers/jobController.js';
-import { protect, requireRole } from '../middleware/authMiddleware.js';
+import { applyToJob } from '../controllers/applicationController.js';
+import { optionalAuth, protect, requireRole } from '../middleware/authMiddleware.js';
 const router = Router();
 router.get('/', listPublic);
 router.post('/', protect, requireRole('employer'), createJob);
 router.get('/mine/list', protect, requireRole('employer'), listMine);
 router.get('/mine/:id', protect, requireRole('employer'), getOwnedJob);
 router.get('/:id/applicants', protect, requireRole('employer'), listApplicants);
+router.post('/:id/apply', protect, requireRole('candidate'), applyToJob);
 router.put('/:id', protect, requireRole('employer'), updateJob);
 router.delete('/:id', protect, requireRole('employer'), deleteJob);
 router.patch('/:id/status', protect, requireRole('employer'), updateJobStatus);
-router.get('/:id', getPublicJob);
+router.get('/:id', optionalAuth, getPublicJob);
 export default router;
