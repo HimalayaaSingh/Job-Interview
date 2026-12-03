@@ -1,4 +1,4 @@
-﻿import { Company } from '../models/index.js';
+import { Company } from '../models/index.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { httpError } from '../utils/httpError.js';
 const fields = ['name', 'description', 'website', 'logo', 'location'];

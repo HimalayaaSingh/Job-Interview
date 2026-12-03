@@ -1049,6 +1049,311 @@ if (e2eResumeOk) {
 }
 
 // ============================================================
+// ADMIN — STATS
+// ============================================================
+console.log('\n=== ADMIN STATS ===');
+
+{
+  const { status, data } = await json('/admin/stats', { token: tokenAdmin });
+  assert('admin stats: admin → 200', status === 200, `got ${status}`);
+  assert('admin stats: has users', typeof data?.users?.total === 'number');
+  assert('admin stats: has users.byRole', typeof data?.users?.byRole?.candidate === 'number');
+  assert('admin stats: has jobs', typeof data?.jobs?.total === 'number');
+  assert('admin stats: has applications', typeof data?.applications?.total === 'number');
+  assert('admin stats: has companies', typeof data?.companies === 'number');
+}
+
+// Employer → 403
+{
+  const { status } = await json('/admin/stats', { token: tokenA });
+  assert('admin stats: employer → 403', status === 403, `got ${status}`);
+}
+
+// Candidate → 403
+{
+  const { status } = await json('/admin/stats', { token: tokenCandidate });
+  assert('admin stats: candidate → 403', status === 403, `got ${status}`);
+}
+
+// No token → 401
+{
+  const { status } = await json('/admin/stats');
+  assert('admin stats: no token → 401', status === 401, `got ${status}`);
+}
+
+// ============================================================
+// ADMIN — USERS
+// ============================================================
+console.log('\n=== ADMIN USERS ===');
+
+{
+  const { status, data } = await json('/admin/users', { token: tokenAdmin });
+  assert('admin users: admin → 200', status === 200, `got ${status}`);
+  assert('admin users: has users array', Array.isArray(data?.users));
+  assert('admin users: has page', typeof data?.page === 'number');
+  assert('admin users: has pages', typeof data?.pages === 'number');
+  assert('admin users: has total', typeof data?.total === 'number');
+  const responseStr = JSON.stringify(data);
+  assert('admin users: no passwordHash', !responseStr.includes('passwordHash'));
+}
+
+// Search filter
+{
+  const { status, data } = await json('/admin/users?q=admin', { token: tokenAdmin });
+  assert('admin users: search q=admin → 200', status === 200, `got ${status}`);
+  assert('admin users: search returns results', (data?.users?.length || 0) >= 1);
+}
+
+// Role filter
+{
+  const { status, data } = await json('/admin/users?role=employer', { token: tokenAdmin });
+  assert('admin users: role=employer → 200', status === 200, `got ${status}`);
+  if (data?.users?.length) assert('admin users: all employers', data.users.every((u) => u.role === 'employer'));
+}
+
+// Status filter
+{
+  const { status, data } = await json('/admin/users?status=active', { token: tokenAdmin });
+  assert('admin users: status=active → 200', status === 200, `got ${status}`);
+  if (data?.users?.length) assert('admin users: all active', data.users.every((u) => u.isActive === true));
+}
+
+// Regex safety
+{
+  const { status } = await json('/admin/users?q=(', { token: tokenAdmin });
+  assert('admin users: q=( does not crash', status !== 500, `got ${status}`);
+}
+
+// Employer → 403
+{
+  const { status } = await json('/admin/users', { token: tokenA });
+  assert('admin users: employer → 403', status === 403, `got ${status}`);
+}
+
+// Candidate → 403
+{
+  const { status } = await json('/admin/users', { token: tokenCandidate });
+  assert('admin users: candidate → 403', status === 403, `got ${status}`);
+}
+
+// No token → 401
+{
+  const { status } = await json('/admin/users');
+  assert('admin users: no token → 401', status === 401, `got ${status}`);
+}
+
+// ============================================================
+// ADMIN — TOGGLE USER ACTIVE
+// ============================================================
+console.log('\n=== ADMIN TOGGLE USER ACTIVE ===');
+
+// Find the candidate user to deactivate
+let candidateUserId;
+{
+  const { data } = await json('/admin/users?q=candidate%40jobportal.com', { token: tokenAdmin });
+  candidateUserId = data?.users?.[0]?._id;
+  assert('admin toggle: found candidate user', Boolean(candidateUserId));
+}
+
+// Deactivate the candidate
+if (candidateUserId) {
+  const { status, data } = await json('/admin/users/' + candidateUserId + '/active', { method: 'PATCH', token: tokenAdmin, body: { isActive: false } });
+  assert('admin toggle: deactivate candidate → 200', status === 200, `got ${status}`);
+  assert('admin toggle: user is now inactive', data?.user?.isActive === false);
+}
+
+// Deactivated user's token is rejected
+if (candidateUserId) {
+  const { status } = await json('/auth/me', { token: tokenCandidate });
+  assert('admin toggle: deactivated token rejected → 401', status === 401, `got ${status}`);
+}
+
+// Reactivate the candidate
+if (candidateUserId) {
+  const { status, data } = await json('/admin/users/' + candidateUserId + '/active', { method: 'PATCH', token: tokenAdmin, body: { isActive: true } });
+  assert('admin toggle: reactivate candidate → 200', status === 200, `got ${status}`);
+  assert('admin toggle: user is now active', data?.user?.isActive === true);
+}
+
+// Reactivated user's token works again
+if (candidateUserId) {
+  const { status } = await json('/auth/me', { token: tokenCandidate });
+  assert('admin toggle: reactivated token works → 200', status === 200, `got ${status}`);
+}
+
+// Self-deactivate → 400
+{
+  // Find admin user id
+  const { data } = await json('/admin/users?role=admin', { token: tokenAdmin });
+  const adminUser = data?.users?.[0];
+  if (adminUser) {
+    const { status } = await json('/admin/users/' + adminUser._id + '/active', { method: 'PATCH', token: tokenAdmin, body: { isActive: false } });
+    assert('admin toggle: self-deactivate → 400', status === 400, `got ${status}`);
+  }
+}
+
+// Deactivate another admin → 403
+// Register a second admin is not possible through the API, so we test with the existing admin
+// The test above already covers self-deactivate. For another-admin, we check the error directly.
+// Since there is only one admin in seed data, we test the self case covers the 400, and the
+// admin-role check covers the 403. Let's test with invalid/unknown ids too.
+
+// Invalid id → 400
+{
+  const { status } = await json('/admin/users/not-valid/active', { method: 'PATCH', token: tokenAdmin, body: { isActive: false } });
+  assert('admin toggle: invalid id → 400', status === 400, `got ${status}`);
+}
+
+// Unknown id → 404
+{
+  const { status } = await json('/admin/users/aaaaaaaaaaaaaaaaaaaaaaaa/active', { method: 'PATCH', token: tokenAdmin, body: { isActive: false } });
+  assert('admin toggle: unknown id → 404', status === 404, `got ${status}`);
+}
+
+// Missing isActive → 400
+{
+  const { status } = await json('/admin/users/' + candidateUserId + '/active', { method: 'PATCH', token: tokenAdmin, body: {} });
+  assert('admin toggle: missing isActive → 400', status === 400, `got ${status}`);
+}
+
+// Employer → 403
+{
+  const { status } = await json('/admin/users/' + candidateUserId + '/active', { method: 'PATCH', token: tokenA, body: { isActive: false } });
+  assert('admin toggle: employer → 403', status === 403, `got ${status}`);
+}
+
+// Candidate → 403
+{
+  const { status } = await json('/admin/users/' + candidateUserId + '/active', { method: 'PATCH', token: tokenCandidate, body: { isActive: false } });
+  assert('admin toggle: candidate → 403', status === 403, `got ${status}`);
+}
+
+// No token → 401
+{
+  const { status } = await json('/admin/users/' + candidateUserId + '/active', { method: 'PATCH', body: { isActive: false } });
+  assert('admin toggle: no token → 401', status === 401, `got ${status}`);
+}
+
+// No passwordHash in toggle response
+if (candidateUserId) {
+  const { data } = await json('/admin/users/' + candidateUserId + '/active', { method: 'PATCH', token: tokenAdmin, body: { isActive: true } });
+  const responseStr = JSON.stringify(data);
+  assert('admin toggle: no passwordHash in response', !responseStr.includes('passwordHash'));
+}
+
+// ============================================================
+// ADMIN — JOBS
+// ============================================================
+console.log('\n=== ADMIN JOBS ===');
+
+{
+  const { status, data } = await json('/admin/jobs', { token: tokenAdmin });
+  assert('admin jobs: admin → 200', status === 200, `got ${status}`);
+  assert('admin jobs: has jobs array', Array.isArray(data?.jobs));
+  assert('admin jobs: has page', typeof data?.page === 'number');
+  assert('admin jobs: has pages', typeof data?.pages === 'number');
+  assert('admin jobs: has total', typeof data?.total === 'number');
+  if (data?.jobs?.length) {
+    assert('admin jobs: has companyId populated', typeof data.jobs[0].companyId?.name === 'string');
+    assert('admin jobs: has applicantCount', typeof data.jobs[0].applicantCount === 'number');
+  }
+}
+
+// Search filter
+{
+  const { status, data } = await json('/admin/jobs?q=data', { token: tokenAdmin });
+  assert('admin jobs: search q=data → 200', status === 200, `got ${status}`);
+}
+
+// Status filter
+{
+  const { status, data } = await json('/admin/jobs?status=open', { token: tokenAdmin });
+  assert('admin jobs: status=open → 200', status === 200, `got ${status}`);
+  if (data?.jobs?.length) assert('admin jobs: all open', data.jobs.every((j) => j.status === 'open'));
+}
+
+// Employer → 403
+{
+  const { status } = await json('/admin/jobs', { token: tokenA });
+  assert('admin jobs: employer → 403', status === 403, `got ${status}`);
+}
+
+// Candidate → 403
+{
+  const { status } = await json('/admin/jobs', { token: tokenCandidate });
+  assert('admin jobs: candidate → 403', status === 403, `got ${status}`);
+}
+
+// No token → 401
+{
+  const { status } = await json('/admin/jobs');
+  assert('admin jobs: no token → 401', status === 401, `got ${status}`);
+}
+
+// ============================================================
+// ADMIN — DELETE JOB
+// ============================================================
+console.log('\n=== ADMIN DELETE JOB ===');
+
+// Create a job to delete via admin
+let adminDeleteJobId;
+{
+  const { status, data } = await json('/jobs', { method: 'POST', token: tokenA, body: { title: 'Admin Delete Test Job', description: 'Job to test admin deletion.', type: 'job', location: 'Test City', workMode: 'remote', deadline: '2027-06-01' } });
+  assert('admin delete: create test job → 201', status === 201, `got ${status}`);
+  adminDeleteJobId = data?.job?._id;
+}
+
+// Admin deletes the job
+if (adminDeleteJobId) {
+  const { status } = await json('/admin/jobs/' + adminDeleteJobId, { method: 'DELETE', token: tokenAdmin });
+  assert('admin delete: admin deletes job → 200', status === 200, `got ${status}`);
+}
+
+// Verify it's gone
+if (adminDeleteJobId) {
+  const { status } = await json('/admin/jobs/' + adminDeleteJobId, { method: 'DELETE', token: tokenAdmin });
+  assert('admin delete: deleted job gone → 404', status === 404, `got ${status}`);
+}
+
+// Invalid id → 400
+{
+  const { status } = await json('/admin/jobs/not-valid', { method: 'DELETE', token: tokenAdmin });
+  assert('admin delete: invalid id → 400', status === 400, `got ${status}`);
+}
+
+// Unknown id → 404
+{
+  const { status } = await json('/admin/jobs/aaaaaaaaaaaaaaaaaaaaaaaa', { method: 'DELETE', token: tokenAdmin });
+  assert('admin delete: unknown id → 404', status === 404, `got ${status}`);
+}
+
+// Employer → 403
+{
+  const { data: listData } = await json('/admin/jobs', { token: tokenAdmin });
+  const anyJobId = listData?.jobs?.[0]?._id;
+  if (anyJobId) {
+    const { status } = await json('/admin/jobs/' + anyJobId, { method: 'DELETE', token: tokenA });
+    assert('admin delete: employer → 403', status === 403, `got ${status}`);
+  }
+}
+
+// Candidate → 403
+{
+  const { data: listData } = await json('/admin/jobs', { token: tokenAdmin });
+  const anyJobId = listData?.jobs?.[0]?._id;
+  if (anyJobId) {
+    const { status } = await json('/admin/jobs/' + anyJobId, { method: 'DELETE', token: tokenCandidate });
+    assert('admin delete: candidate → 403', status === 403, `got ${status}`);
+  }
+}
+
+// No token → 401
+{
+  const { status } = await json('/admin/jobs/aaaaaaaaaaaaaaaaaaaaaaaa', { method: 'DELETE' });
+  assert('admin delete: no token → 401', status === 401, `got ${status}`);
+}
+
+// ============================================================
 // CLEANUP — delete created test data
 // ============================================================
 console.log('\n=== CLEANUP ===');

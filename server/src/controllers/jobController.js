@@ -1,4 +1,4 @@
-﻿import mongoose from 'mongoose';
+import mongoose from 'mongoose';
 import { CandidateProfile, Company, Job, User } from '../models/index.js';
 import { Application } from '../models/Application.js';
 import { asyncHandler } from '../utils/asyncHandler.js';

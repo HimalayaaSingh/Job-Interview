@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import { createJob, deleteJob, getOwnedJob, getPublicJob, listApplicants, listMine, listPublic, updateJob, updateJobStatus } from '../controllers/jobController.js';
 import { applyToJob } from '../controllers/applicationController.js';
 import { optionalAuth, protect, requireRole } from '../middleware/authMiddleware.js';

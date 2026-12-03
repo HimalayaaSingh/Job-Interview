@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BriefcaseBusiness, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../services/api.js';

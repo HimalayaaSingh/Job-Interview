@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import { createMine, getMine, updateMine } from '../controllers/companyController.js';
 import { protect, requireRole } from '../middleware/authMiddleware.js';
 const router = Router();

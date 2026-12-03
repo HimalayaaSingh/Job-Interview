@@ -7,6 +7,8 @@ export const api = axios.create({
 
 let unauthorizedHandler = () => {};
 export const setUnauthorizedHandler = (handler) => { unauthorizedHandler = handler; };
+let sessionToast = () => {};
+export const setSessionToast = (handler) => { sessionToast = handler; };
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('jobportal_token');
@@ -17,7 +19,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) unauthorizedHandler();
+    if (error.response?.status === 401) {
+      unauthorizedHandler();
+      sessionToast('Your session has expired. Please sign in again.', 'error');
+    }
     return Promise.reject(error);
   }
 );

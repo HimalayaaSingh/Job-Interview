@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
@@ -14,10 +15,16 @@ import EmployerDashboard from './pages/EmployerDashboard.jsx';
 import CompanyForm from './pages/CompanyForm.jsx';
 import EmployerJobForm from './pages/EmployerJobForm.jsx';
 import EmployerApplicants from './pages/EmployerApplicants.jsx';
-import DashboardPlaceholder from './pages/DashboardPlaceholder.jsx';
+import AdminDashboard from './pages/AdminDashboard.jsx';
+import AdminUsers from './pages/AdminUsers.jsx';
+import AdminJobs from './pages/AdminJobs.jsx';
 import Notifications from './pages/Notifications.jsx';
+import { useToast } from './components/ui/Toast.jsx';
+import { setSessionToast } from './services/api.js';
 
 export default function App() {
+  const toast = useToast();
+  useEffect(() => { setSessionToast(toast); return () => setSessionToast(() => {}); }, [toast]);
   return <Routes><Route element={<AppShell />}>
     <Route index element={<Home />} />
     <Route path="jobs" element={<Jobs />} />
@@ -37,7 +44,11 @@ export default function App() {
       <Route path="employer/jobs/:id/edit" element={<EmployerJobForm />} />
       <Route path="employer/jobs/:id/applicants" element={<EmployerApplicants />} />
     </Route>
-    <Route element={<ProtectedRoute roles={['admin']} />}><Route path="admin" element={<DashboardPlaceholder />} /></Route>
+    <Route element={<ProtectedRoute roles={['admin']} />}>
+      <Route path="admin" element={<AdminDashboard />} />
+      <Route path="admin/users" element={<AdminUsers />} />
+      <Route path="admin/jobs" element={<AdminJobs />} />
+    </Route>
     <Route path="*" element={<NotFound />} />
   </Route></Routes>;
 }
